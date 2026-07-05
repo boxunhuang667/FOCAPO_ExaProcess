@@ -31,18 +31,18 @@ function _build_absorber_flash_model(inlet_data, N_abs=1, Q=0.0)
     density = 1050.0 # assumed constant density of MEA solution [=] kg/m3
     u_max_G = 10.0 * 0.3048  # [m/s], maximum gas superficial velocity (10 ft/s)
     @variables(model, begin
-        abs_L[s in S, n=1:N_abs] >= 0   # Liquid flowrate
-        abs_V[s in S, n=1:N_abs] >= 0   # Vapor flowrate
-        273.15 <= abs_T[s in S, 1:N_abs] <= 400 # Temperature [=] K, temperature limited to avoid thermal degradation (Davis, J., Rochelle, G., 2009. Thermal degradation of monoethanolamine at stripper conditions. Energy Procedia 1, 327–333.)
+        abs_L[n=1:N_abs, s in S] >= 0   # Liquid flowrate
+        abs_V[n=1:N_abs, s in S] >= 0   # Vapor flowrate
+        273.15 <= abs_T[n=1:N_abs, s in S] <= 400 # Temperature [=] K, temperature limited to avoid thermal degradation (Davis, J., Rochelle, G., 2009. Thermal degradation of monoethanolamine at stripper conditions. Energy Procedia 1, 327–333.)
 
-        abs_xi[s in S, n=1:N_abs, r=1:5]         # Extent of reaction for reaction 1-5
+        abs_xi[n=1:N_abs, r=1:NREACTIONS, s in S]         # Extent of reaction for reaction 1-5
     end)
-    @variable(model, liquid_log_lower(c) <= abs_log_x[s in S, n=1:N_abs, c=1:nC] <= liquid_log_upper(c))
-    @variable(model, vapor_log_lower(c) <= abs_log_y[s in S, n=1:N_abs, c=1:nC] <= vapor_log_upper(c))
+    @variable(model, liquid_log_lower(c) <= abs_log_x[n=1:N_abs, c=1:nC, s in S] <= liquid_log_upper(c))
+    @variable(model, vapor_log_lower(c) <= abs_log_y[n=1:N_abs, c=1:nC, s in S] <= vapor_log_upper(c))
     @variable(model, abs_d[1:1] >= 0, start=0.64)
 
-    abs_x = exp.(abs_log_x)
-    abs_y = exp.(abs_log_y)
+    @expression(model, abs_x[n in 1:N_abs, c in 1:nC, s in S], exp(abs_log_x[n, c, s]))
+    @expression(model, abs_y[n in 1:N_abs, c in 1:nC, s in S], exp(abs_log_y[n, c, s]))
 
     #endregion
 
@@ -94,13 +94,15 @@ function _build_absorber_flash_model(inlet_data, N_abs=1, Q=0.0)
     cons_abs_eq5 = @constraint(model, [s in S, n in 1:N_abs], cons_rxne5(abs_T, abs_log_x, s, n) == 0)
 
     # VLE constraints
-    @expression(model, abs_MEA_app[s in S, n in 1:N_abs], compute_stage_apparent_liquid_MEA(abs_x, s, n))
-    @expression(model, abs_H2O_app[s in S, n in 1:N_abs], compute_stage_apparent_liquid_H2O(abs_x, s, n))
-    @expression(model, abs_CO2_app[s in S, n in 1:N_abs], compute_stage_apparent_liquid_CO2(abs_x, s, n))
+    @expression(model, abs_MEA_app[n in 1:N_abs, s in S], compute_stage_apparent_liquid_MEA(abs_x, s, n))
+    @expression(model, abs_H2O_app[n in 1:N_abs, s in S], compute_stage_apparent_liquid_H2O(abs_x, s, n))
+    @expression(model, abs_CO2_app[n in 1:N_abs, s in S], compute_stage_apparent_liquid_CO2(abs_x, s, n))
     abs_app = (abs_MEA_app, abs_H2O_app, abs_CO2_app)
-    He_CO2_expr = get_H.(abs_MEA_app, abs_H2O_app, abs_T) / 101325 # [=] atm·m³/mol
-    P_H2O_sat_expr = get_Pvap.(abs_T) / 101325 # [=] atm
-    MW_avg_expr = [sum(abs_x[s, n, species_index[c]] * MW[c] for c in keys(species_index)) * 1e-3 for s in S, n in 1:N_abs]
+    @expression(model, He_CO2_expr[n in 1:N_abs, s in S],
+        get_H(abs_MEA_app[n, s], abs_H2O_app[n, s], abs_T[n, s]) / 101325.0)
+    @expression(model, P_H2O_sat_expr[n in 1:N_abs, s in S], get_Pvap(abs_T[n, s]) / 101325.0)
+    @expression(model, MW_avg_expr[n in 1:N_abs, s in S],
+        sum(abs_x[n, c, s] * MW[c_name] for (c_name, c) in species_index) * 1e-3)
 
     cons_abs_H2O_VLE = @constraint(model, [s in S, n = 1:N_abs],
         cons_h2o_vle(P_abs, abs_y, abs_x, P_H2O_sat_expr, s, n) == 0)
@@ -119,9 +121,11 @@ function _build_absorber_flash_model(inlet_data, N_abs=1, Q=0.0)
 
     # Liquid and vapor enthalpy
     @expression(model, abs_H_liq_in[s in S], compute_inlet_liquid_enthalpy(abs_app_Li, abs_T_L_in, s))
-    @expression(model, abs_H_liq_out[s in S, n in 1:N_abs], compute_stage_liquid_enthalpy(abs_app, abs_T, abs_L, s, n))
+    @expression(model, abs_H_liq_out[n in 1:N_abs, s in S],
+        compute_stage_liquid_enthalpy(abs_app, abs_T, abs_L, s, n))
     @expression(model, abs_H_vap_in[s in S], compute_inlet_vapor_enthalpy(abs_y_Vi, abs_T_V_in, s))
-    @expression(model, abs_H_vap_out[s in S, n in 1:N_abs], compute_stage_vapor_enthalpy(abs_y, abs_T, abs_V, s, n))
+    @expression(model, abs_H_vap_out[n in 1:N_abs, s in S],
+        compute_stage_vapor_enthalpy(abs_y, abs_T, abs_V, s, n))
 
     cons_abs_energy = nothing
     cons_abs_energy_1 = nothing
@@ -155,11 +159,11 @@ function _build_absorber_flash_model(inlet_data, N_abs=1, Q=0.0)
 
     abs_x0 = inlet_data.xL # liquid mole fraction to absorber (Use provided data)
     abs_y0 = [check_val.(abs_y_in[s, :]) for s in S]
-    abs_log_x0 = [liquid_log_start(c, abs_x0[s][c]) for s in 1:length(S), n in 1:N_abs, c in 1:nC]
-    abs_log_y0 = [vapor_log_start(c, abs_y0[s][c]) for s in 1:length(S), n in 1:N_abs, c in 1:nC]
+    abs_log_x0 = [liquid_log_start(c, abs_x0[s][c]) for n in 1:N_abs, c in 1:nC, s in S]
+    abs_log_y0 = [vapor_log_start(c, abs_y0[s][c]) for n in 1:N_abs, c in 1:nC, s in S]
     init_mole_frac(model, abs_log_x, abs_log_y, abs_log_x0, abs_log_y0, S, N_abs) #Initialize absorber stage liquid and vapor mole fractions
-    for s in S, n in 1:N_abs, r in 1:NREACTIONS
-        set_start_value(abs_xi[s, n, r], 0.0)
+    for n in 1:N_abs, r in 1:NREACTIONS, s in S
+        set_start_value(abs_xi[n, r, s], 0.0)
     end
     #endregion
 

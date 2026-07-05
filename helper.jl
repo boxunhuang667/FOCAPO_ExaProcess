@@ -1,6 +1,8 @@
 import JuMP
 using Printf
 
+to_backend_array(x) = ExaModels.convert_array(x, backend)
+
 function print_timing_summary(label, timing)
     @printf("%s elapsed time: %.6f seconds\n", label, timing.time)
     @printf("%s allocations: %.3f MiB\n", label, timing.bytes / 1024^2)
@@ -198,13 +200,13 @@ compute_inlet_apparent_liquid(x, s) = (
 )
 
 compute_stage_apparent_liquid_MEA(x, s, n) =
-    apparent_MEA(x[s, n, MEA], x[s, n, MEA2p], x[s, n, Carbamate])
+    apparent_MEA(x[n, MEA, s], x[n, MEA2p, s], x[n, Carbamate, s])
 
 compute_stage_apparent_liquid_H2O(x, s, n) =
-    apparent_H2O(x[s, n, H2O], x[s, n, Hp], x[s, n, OHm], x[s, n, HCO3m])
+    apparent_H2O(x[n, H2O, s], x[n, Hp, s], x[n, OHm, s], x[n, HCO3m, s])
 
 compute_stage_apparent_liquid_CO2(x, s, n) =
-    apparent_CO2(x[s, n, CO2], x[s, n, HCO3m], x[s, n, CO3_2m], x[s, n, Carbamate])
+    apparent_CO2(x[n, CO2, s], x[n, HCO3m, s], x[n, CO3_2m, s], x[n, Carbamate, s])
 
 compute_stage_apparent_liquid(x, s, n) = (
     compute_stage_apparent_liquid_MEA(x, s, n),
@@ -217,10 +219,10 @@ compute_inlet_liquid_enthalpy(app_liquid, T_liquid, s) =
 
 compute_stage_liquid_enthalpy(app_liquid, T_liquid, L_liquid, s, n) =
     liquid_enthalpy_from_apparent(
-        app_liquid[1][s, n] * L_liquid[s, n],
-        app_liquid[2][s, n] * L_liquid[s, n],
-        app_liquid[3][s, n] * L_liquid[s, n],
-        T_liquid[s, n],
+        app_liquid[1][n, s] * L_liquid[n, s],
+        app_liquid[2][n, s] * L_liquid[n, s],
+        app_liquid[3][n, s] * L_liquid[n, s],
+        T_liquid[n, s],
     )
 
 compute_inlet_vapor_enthalpy(y_amount, T_vapor, s) =
@@ -228,11 +230,11 @@ compute_inlet_vapor_enthalpy(y_amount, T_vapor, s) =
 
 compute_stage_vapor_enthalpy(y_vapor, T_vapor, V_vapor, s, n) =
     vapor_enthalpy_from_amounts(
-        y_vapor[s, n, H2O] * V_vapor[s, n],
-        y_vapor[s, n, CO2] * V_vapor[s, n],
-        y_vapor[s, n, N2] * V_vapor[s, n],
-        y_vapor[s, n, O2] * V_vapor[s, n],
-        T_vapor[s, n],
+        y_vapor[n, H2O, s] * V_vapor[n, s],
+        y_vapor[n, CO2, s] * V_vapor[n, s],
+        y_vapor[n, N2, s] * V_vapor[n, s],
+        y_vapor[n, O2, s] * V_vapor[n, s],
+        T_vapor[n, s],
     )
 
 const LOG_MOLE_FLOOR = exp(-50.0)
@@ -275,35 +277,29 @@ end
 # ========== JuMP-specific initialization helpers ==========
 check_val(v) = JuMP.is_fixed(v) ? JuMP.fix_value(v) : JuMP.start_value(v)
 
-"""Helper to initialize L, V, T for single- or multi-stage units with the provided values."""
+"""Helper to initialize L, V, T arrays indexed by stage then scenario."""
 function init_LVT(model, L, V, T, L0, V0, T0, S, N_stages)
-    for s in S
-        for n in 1:N_stages
-            if L0 !== nothing
-                JuMP.set_start_value(L[s, n], L0[s])
-            end
-            if V0 !== nothing
-                JuMP.set_start_value(V[s, n], V0[s])
-            end
-            if T0 !== nothing
-                JuMP.set_start_value(T[s, n], T0[s])
-            end
+    for n in 1:N_stages, s in S
+        if L0 !== nothing
+            JuMP.set_start_value(L[n, s], L0[s])
+        end
+        if V0 !== nothing
+            JuMP.set_start_value(V[n, s], V0[s])
+        end
+        if T0 !== nothing
+            JuMP.set_start_value(T[n, s], T0[s])
         end
     end
 end
 
-"""Helper to initialize mole fractions for single- or multi-stage units with the provided values."""
+"""Helper to initialize mole fraction logs indexed by stage, species, then scenario."""
 function init_mole_frac(model, log_x, log_y, log_x0, log_y0, S, N_stages)
-    for s in S
-        for n in 1:N_stages
-            for c in 1:length(species_index)
-                if log_x0 !== nothing
-                    JuMP.set_start_value(log_x[s, n, c], log_x0[s, n, c])
-                end
-                if log_y0 !== nothing
-                    JuMP.set_start_value(log_y[s, n, c], log_y0[s, n, c])
-                end
-            end
+    for n in 1:N_stages, c in 1:length(species_index), s in S
+        if log_x0 !== nothing
+            JuMP.set_start_value(log_x[n, c, s], log_x0[n, c, s])
+        end
+        if log_y0 !== nothing
+            JuMP.set_start_value(log_y[n, c, s], log_y0[n, c, s])
         end
     end
 end

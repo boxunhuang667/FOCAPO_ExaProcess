@@ -8,7 +8,7 @@ include("helper.jl")
 include("constraint.jl")
 include("JuMP_unit_model.jl")
 
-INLET_DATA_FILE = joinpath(@__DIR__, "data", "inlet_data_100_scenarios.jls")
+INLET_DATA_FILE = joinpath(@__DIR__, "data", "inlet_data_10_scenarios.jls")
 inlet_data = deserialize(INLET_DATA_FILE)
 
 N_abs = 10

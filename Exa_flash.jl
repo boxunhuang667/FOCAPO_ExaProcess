@@ -7,13 +7,17 @@ using CUDA
 using CUDSS
 using Serialization
 using NLPModelsIpopt
+using NLPModels
+using SparseArrays
+using Plots
 
 include("helper.jl")
 include("constraint.jl")
 include("Exa_unit_model.jl")
+include("visualization.jl")
 
 
-INLET_DATA_FILE = joinpath(@__DIR__, "data", "inlet_data_1_scenarios.jls")
+INLET_DATA_FILE = joinpath(@__DIR__, "data", "inlet_data_10_scenarios.jls")
 inlet_data = deserialize(INLET_DATA_FILE)
 
 N_abs = 10
@@ -31,3 +35,5 @@ result = solve_exa_flash(built; backend=backend, verbose=true)
 println("Number of scenarios: ", length(inlet_data.yV))
 print_timing_summary("Build", built.build_timing)
 print_timing_summary("Solve", result.solve_timing)
+
+visualize_and_export_jacobian(built)
