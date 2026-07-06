@@ -313,7 +313,7 @@ function build_absorber_flash_model(inlet_data, N_abs = 1, backend=nothing, Q=0.
     return merge(built, (; build_timing=build_timing))
 end
 
-function solve_exa_flash(built; backend=nothing, verbose=false)
+function solve_exa_flash(built; backend=nothing, verbose=false, use_schur=false)
     model = built.model
     variables = built.variables
     abs_L = variables.abs_L
@@ -341,19 +341,29 @@ function solve_exa_flash(built; backend=nothing, verbose=false)
     end
 
     print_level = verbose ? MadNLP.INFO : MadNLP.ERROR
+    # `use_schur=true` selects the two-stage Schur-complement KKT system from the MadNLP
+    # `schur-design-constraints` branch. It auto-detects the scenario partition from the
+    # TwoStageExaModel tag (abs_d = first-stage/design, everything else per-scenario), so no
+    # explicit dims are passed. On GPU the ns scenario blocks are one batched cuDSS
+    # factorization; on CPU the scenario blocks and the Schur complement use Mumps.
+    kkt_kwargs = use_schur ? (; kkt_system=MadNLP.SchurComplementCondensedKKTSystem) : (;)
     solve_timing = @timed begin
         if use_cuda_backend
             if verbose
-                println("Using CUDABackend with CUDSS linear solver.")
+                println(use_schur ?
+                    "Using CUDABackend with two-stage Schur (batched CUDSS) linear solver." :
+                    "Using CUDABackend with CUDSS linear solver.")
             end
-            result = madnlp(model; linear_solver=MadNLPGPU.CUDSSSolver, print_level=print_level, tol=1e-8)
+            result = madnlp(model; kkt_kwargs..., linear_solver=MadNLPGPU.CUDSSSolver, print_level=print_level, tol=1e-8)
             CUDA.synchronize()
             result
         else
+            cpu_solver = use_schur ? MadNLP.MumpsSolver : MadNLPHSL.Ma57Solver
             if verbose
-                println("Using backend: ", backend, " with MadNLP on CPU.")
+                println("Using backend: ", backend, " with MadNLP on CPU",
+                    use_schur ? " (two-stage Schur complement, Mumps)." : ".")
             end
-            madnlp(model; linear_solver=MadNLPHSL.Ma57Solver, print_level=print_level)
+            madnlp(model; kkt_kwargs..., linear_solver=cpu_solver, print_level=print_level)
         end
     end
     result = solve_timing.value

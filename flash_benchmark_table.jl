@@ -73,9 +73,9 @@ function run_jump_case(inlet_data)
     )
 end
 
-function run_exa_case(inlet_data, backend)
+function run_exa_case(inlet_data, backend; use_schur=false)
     built = ExaFlashBenchmark.build_absorber_flash_model(inlet_data, N_ABS, backend, Q)
-    result = ExaFlashBenchmark.solve_exa_flash(built; backend=backend, verbose=false)
+    result = ExaFlashBenchmark.solve_exa_flash(built; backend=backend, verbose=false, use_schur=use_schur)
     return (;
         build_s=elapsed_without_compilation(built.build_timing),
         solve_s=elapsed_without_compilation(result.solve_timing),
@@ -99,6 +99,9 @@ function run_benchmark_row(omega)
     exa_gpu = run_exa_case(inlet_data, CUDABackend())
     print_case_finished(omega, "ExaModels/MadNLP GPU", exa_gpu)
 
+    exa_gpu_schur = run_exa_case(inlet_data, CUDABackend(); use_schur=true)
+    print_case_finished(omega, "ExaModels/MadNLP GPU (two-stage Schur)", exa_gpu_schur)
+
     return (;
         omega=omega,
         jump_build_s=jump.build_s,
@@ -113,6 +116,10 @@ function run_benchmark_row(omega)
         exa_gpu_solve_s=exa_gpu.solve_s,
         exa_gpu_iter=exa_gpu.iter,
         exa_gpu_status=exa_gpu.status,
+        exa_gpu_schur_build_s=exa_gpu_schur.build_s,
+        exa_gpu_schur_solve_s=exa_gpu_schur.solve_s,
+        exa_gpu_schur_iter=exa_gpu_schur.iter,
+        exa_gpu_schur_status=exa_gpu_schur.status,
     )
 end
 
@@ -139,6 +146,10 @@ function write_csv(rows, output_file)
         :exa_gpu_solve_s,
         :exa_gpu_iter,
         :exa_gpu_status,
+        :exa_gpu_schur_build_s,
+        :exa_gpu_schur_solve_s,
+        :exa_gpu_schur_iter,
+        :exa_gpu_schur_status,
     )
 
     open(output_file, "w") do io
