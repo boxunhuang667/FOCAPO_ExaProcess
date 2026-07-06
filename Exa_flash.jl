@@ -23,13 +23,14 @@ inlet_data = deserialize(INLET_DATA_FILE)
 N_abs = 10
 Q = 0.0
 backend = CUDABackend()
+use_schur = true  # set true to use the two-stage Schur-complement KKT system (batched CUDSS)
 
 if backend isa CUDABackend
     CUDA.functional() || error("CUDA is not functional; cannot build the GPU ExaModels core.")
 end
 
 built = build_absorber_flash_model(inlet_data, N_abs, backend, Q)
-result = solve_exa_flash(built; backend=backend, verbose=true)
+result = solve_exa_flash(built; backend=backend, verbose=true, use_schur=use_schur)
 (; backend, status, objective, species_names, variables, diagnostics) = result
 
 println("Number of scenarios: ", length(inlet_data.yV))
