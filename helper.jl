@@ -1,8 +1,6 @@
 import JuMP
 using Printf
 
-to_backend_array(x) = ExaModels.convert_array(x, backend)
-
 function print_timing_summary(label, timing)
     @printf("%s elapsed time: %.6f seconds\n", label, timing.time)
     @printf("%s allocations: %.3f MiB\n", label, timing.bytes / 1024^2)

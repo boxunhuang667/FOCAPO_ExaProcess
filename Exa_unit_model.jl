@@ -1,5 +1,6 @@
 function _build_absorber_flash_model(inlet_data, N_abs = 1, backend=nothing, Q=0.0)
     helper_self_check()
+    to_backend_array(x) = ExaModels.convert_array(x, backend)
 
     nS = length(inlet_data.yV) # number of scenarios
     nC = length(species_index) # number of species
