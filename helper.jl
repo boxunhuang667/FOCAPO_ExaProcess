@@ -1,4 +1,3 @@
-import JuMP
 using Printf
 
 function print_timing_summary(label, timing)
@@ -31,23 +30,30 @@ end
 
 
 # ========== Shared species and problem data ==========
-const species_index = Dict(:MEA => 1, :MEA2p => 2, :Hp => 3, :Carbamate => 4, :HCO3m => 5, :OHm => 6, :CO3_2m => 7, :CO2 => 8, :H2O => 9, :N2 => 10, :O2 => 11)
-const species_react = [:MEA, :MEA2p, :Hp, :Carbamate, :HCO3m, :OHm, :CO3_2m, :CO2, :H2O]
-const INERTS = [:N2, :O2]
-const NONVOLATILES = [:MEA, :MEA2p, :Hp, :Carbamate, :HCO3m, :OHm, :CO3_2m]
+const SPECIES = (:MEA, :MEA2p, :Hp, :Carbamate, :HCO3m, :OHm, :CO3_2m, :CO2, :H2O, :N2, :O2)
+const LIQUID_COMPONENTS = (:MEA, :MEA2p, :Hp, :Carbamate, :HCO3m, :OHm, :CO3_2m, :CO2, :H2O)
+const VAPOR_COMPONENTS = (:CO2, :H2O, :N2, :O2)
 
-const MW = Dict(
-    :MEA => 61.08,
-    :MEA2p => 62.08,
-    :Hp => 1.008,
-    :Carbamate => 121.11,
-    :HCO3m => 61.016,
-    :OHm => 17.007,
-    :CO3_2m => 60.01,
-    :CO2 => 44.01,
-    :H2O => 18.015,
-    :N2 => 28.0134,
-    :O2 => 31.9988
+const GLOBAL_INDEX = NamedTuple{SPECIES}(Tuple(eachindex(SPECIES)))
+const LIQUID_INDEX = NamedTuple{LIQUID_COMPONENTS}(Tuple(eachindex(LIQUID_COMPONENTS)))
+const VAPOR_INDEX = NamedTuple{VAPOR_COMPONENTS}(Tuple(eachindex(VAPOR_COMPONENTS)))
+const species_index = GLOBAL_INDEX
+
+const LIQUID_SPECIES = Tuple(GLOBAL_INDEX[component] for component in LIQUID_COMPONENTS)
+const VAPOR_SPECIES = Tuple(GLOBAL_INDEX[component] for component in VAPOR_COMPONENTS)
+
+const MW = (
+    MEA = 61.08,
+    MEA2p = 62.08,
+    Hp = 1.008,
+    Carbamate = 121.11,
+    HCO3m = 61.016,
+    OHm = 17.007,
+    CO3_2m = 60.01,
+    CO2 = 44.01,
+    H2O = 18.015,
+    N2 = 28.0134,
+    O2 = 31.9988,
 )
 
 # Stoichiometry matrix for reactions (9 liquid species x 5 reactions)
@@ -63,34 +69,68 @@ stoich = [1 0 0 1 0;    # MEA
     0 0 0 0 -1;    # CO2
     0 0 -1 -1 -1]    # H2O
 
-const MEA = species_index[:MEA]
-const MEA2p = species_index[:MEA2p]
-const Hp = species_index[:Hp]
-const Carbamate = species_index[:Carbamate]
-const HCO3m = species_index[:HCO3m]
-const OHm = species_index[:OHm]
-const CO3_2m = species_index[:CO3_2m]
-const CO2 = species_index[:CO2]
-const H2O = species_index[:H2O]
-const N2 = species_index[:N2]
-const O2 = species_index[:O2]
+function species_names_from_ids(species_ids)
+    return String.(Tuple(SPECIES[i] for i in species_ids))
+end
+
+function phase_only_species(phase_components, other_phase_components)
+    return Tuple(GLOBAL_INDEX[component] for component in phase_components if !(component in other_phase_components))
+end
+
+function material_balance_maps()
+    liquid = Tuple(
+        LIQUID_INDEX[component]
+        for component in LIQUID_COMPONENTS if !(component in VAPOR_COMPONENTS)
+    )
+    shared = Tuple(
+        (LIQUID_INDEX[component], VAPOR_INDEX[component])
+        for component in LIQUID_COMPONENTS if component in VAPOR_COMPONENTS
+    )
+    vapor = Tuple(
+        VAPOR_INDEX[component]
+        for component in VAPOR_COMPONENTS if !(component in LIQUID_COMPONENTS)
+    )
+    return (; liquid, shared, vapor)
+end
+
+function check_phase_indices()
+    @assert SPECIES == Tuple(unique((LIQUID_COMPONENTS..., VAPOR_COMPONENTS...)))
+    @assert length(unique(SPECIES)) == length(SPECIES)
+    @assert length(unique(LIQUID_COMPONENTS)) == length(LIQUID_COMPONENTS)
+    @assert length(unique(VAPOR_COMPONENTS)) == length(VAPOR_COMPONENTS)
+    @assert all(component in SPECIES for component in LIQUID_COMPONENTS)
+    @assert all(component in SPECIES for component in VAPOR_COMPONENTS)
+    @assert all(component in (LIQUID_COMPONENTS..., VAPOR_COMPONENTS...) for component in SPECIES)
+    @assert Tuple(values(GLOBAL_INDEX)) == Tuple(eachindex(SPECIES))
+    @assert Tuple(values(LIQUID_INDEX)) == Tuple(eachindex(LIQUID_COMPONENTS))
+    @assert Tuple(values(VAPOR_INDEX)) == Tuple(eachindex(VAPOR_COMPONENTS))
+    @assert LIQUID_SPECIES == Tuple(GLOBAL_INDEX[component] for component in LIQUID_COMPONENTS)
+    @assert VAPOR_SPECIES == Tuple(GLOBAL_INDEX[component] for component in VAPOR_COMPONENTS)
+    @assert LIQUID_INDEX.CO2 == 8
+    @assert LIQUID_INDEX.H2O == 9
+    @assert VAPOR_INDEX.CO2 == 1
+    @assert VAPOR_INDEX.H2O == 2
+    @assert size(stoich, 1) == length(LIQUID_SPECIES)
+    @assert LIQUID_COMPONENTS == (:MEA, :MEA2p, :Hp, :Carbamate, :HCO3m, :OHm, :CO3_2m, :CO2, :H2O)
+    mb_maps = material_balance_maps()
+    @assert Tuple(LIQUID_COMPONENTS[l] for l in mb_maps.liquid) == (:MEA, :MEA2p, :Hp, :Carbamate, :HCO3m, :OHm, :CO3_2m)
+    @assert Tuple((LIQUID_COMPONENTS[l], VAPOR_COMPONENTS[j]) for (l, j) in mb_maps.shared) == ((:CO2, :CO2), (:H2O, :H2O))
+    @assert Tuple(VAPOR_COMPONENTS[j] for j in mb_maps.vapor) == (:N2, :O2)
+    @assert all(isconcretetype(eltype(map)) for map in values(mb_maps))
+    return true
+end
+
+check_phase_indices()
 
 const NSPECIES = length(species_index)
 const NREACTIONS = size(stoich, 2)
+const W_PER_MW = 1e6
 
 # ========== Shared property calculations ==========
 const LNK_A = (-3.038325, 216.049, 132.899, -0.52135, 231.465)
 const LNK_B = (-7008.357, -12431.7, -13445.9, -2545.53, -12092.1)
 const LNK_C = (0.0, -35.4819, -22.4773, 0.0, -36.7816)
 const LNK_D = (-0.00313489, 0.0, 0.0, 0.0, 0.0)
-
-function get_lnK(T)
-    lnK = ntuple(
-        r -> LNK_A[r] + LNK_B[r] / T + LNK_C[r] * log(T) + LNK_D[r] * T,
-        NREACTIONS,
-    )
-    return lnK
-end
 
 function lnK(T, r)
     return LNK_A[r] + LNK_B[r] / T + LNK_C[r] * log(T) + LNK_D[r] * T
@@ -171,93 +211,84 @@ apparent_H2O(x_H2O, x_Hp, x_OHm, x_HCO3m) =
 apparent_CO2(x_CO2, x_HCO3m, x_CO3_2m, x_Carbamate) =
     x_CO2 + x_HCO3m + x_CO3_2m + x_Carbamate
 
-liquid_enthalpy_from_apparent(mea_amount, h2o_amount, co2_amount, T) =
+liquid_enthalpy(mea_amount, h2o_amount, co2_amount, T) =
     mea_amount * H_MEA_liq(T) +
     h2o_amount * H_H2O_liq(T) +
     co2_amount * (H_CO2_vap(T) - 84000.0)
 
-vapor_enthalpy_from_amounts(h2o_amount, co2_amount, n2_amount, o2_amount, T) =
+vapor_enthalpy(h2o_amount, co2_amount, n2_amount, o2_amount, T) =
     h2o_amount * H_H2O_vap(T) +
     co2_amount * H_CO2_vap(T) +
     n2_amount * H_N2_vap(T) +
     o2_amount * H_O2_vap(T)
 
-compute_inlet_apparent_liquid_MEA(x, s) =
-    apparent_MEA(x[s, MEA], x[s, MEA2p], x[s, Carbamate])
+inlet_app_MEA(x, s) =
+    apparent_MEA(x[LIQUID_INDEX.MEA, s], x[LIQUID_INDEX.MEA2p, s], x[LIQUID_INDEX.Carbamate, s])
 
-compute_inlet_apparent_liquid_H2O(x, s) =
-    apparent_H2O(x[s, H2O], x[s, Hp], x[s, OHm], x[s, HCO3m])
+inlet_app_H2O(x, s) =
+    apparent_H2O(x[LIQUID_INDEX.H2O, s], x[LIQUID_INDEX.Hp, s], x[LIQUID_INDEX.OHm, s], x[LIQUID_INDEX.HCO3m, s])
 
-compute_inlet_apparent_liquid_CO2(x, s) =
-    apparent_CO2(x[s, CO2], x[s, HCO3m], x[s, CO3_2m], x[s, Carbamate])
+inlet_app_CO2(x, s) =
+    apparent_CO2(x[LIQUID_INDEX.CO2, s], x[LIQUID_INDEX.HCO3m, s], x[LIQUID_INDEX.CO3_2m, s], x[LIQUID_INDEX.Carbamate, s])
 
-compute_inlet_apparent_liquid(x, s) = (
-    compute_inlet_apparent_liquid_MEA(x, s),
-    compute_inlet_apparent_liquid_H2O(x, s),
-    compute_inlet_apparent_liquid_CO2(x, s),
-)
+stage_app_MEA(x, s, n) =
+    apparent_MEA(x[n, LIQUID_INDEX.MEA, s], x[n, LIQUID_INDEX.MEA2p, s], x[n, LIQUID_INDEX.Carbamate, s])
 
-compute_stage_apparent_liquid_MEA(x, s, n) =
-    apparent_MEA(x[n, MEA, s], x[n, MEA2p, s], x[n, Carbamate, s])
+stage_app_H2O(x, s, n) =
+    apparent_H2O(x[n, LIQUID_INDEX.H2O, s], x[n, LIQUID_INDEX.Hp, s], x[n, LIQUID_INDEX.OHm, s], x[n, LIQUID_INDEX.HCO3m, s])
 
-compute_stage_apparent_liquid_H2O(x, s, n) =
-    apparent_H2O(x[n, H2O, s], x[n, Hp, s], x[n, OHm, s], x[n, HCO3m, s])
+stage_app_CO2(x, s, n) =
+    apparent_CO2(x[n, LIQUID_INDEX.CO2, s], x[n, LIQUID_INDEX.HCO3m, s], x[n, LIQUID_INDEX.CO3_2m, s], x[n, LIQUID_INDEX.Carbamate, s])
 
-compute_stage_apparent_liquid_CO2(x, s, n) =
-    apparent_CO2(x[n, CO2, s], x[n, HCO3m, s], x[n, CO3_2m, s], x[n, Carbamate, s])
+inlet_liq_enthalpy(app_liquid, T_liquid, s) =
+    liquid_enthalpy(app_liquid[1][s], app_liquid[2][s], app_liquid[3][s], T_liquid[s])
 
-compute_stage_apparent_liquid(x, s, n) = (
-    compute_stage_apparent_liquid_MEA(x, s, n),
-    compute_stage_apparent_liquid_H2O(x, s, n),
-    compute_stage_apparent_liquid_CO2(x, s, n),
-)
-
-compute_inlet_liquid_enthalpy(app_liquid, T_liquid, s) =
-    liquid_enthalpy_from_apparent(app_liquid[1][s], app_liquid[2][s], app_liquid[3][s], T_liquid[s])
-
-compute_stage_liquid_enthalpy(app_liquid, T_liquid, L_liquid, s, n) =
-    liquid_enthalpy_from_apparent(
+stage_liq_enthalpy(app_liquid, T_liquid, L_liquid, s, n) =
+    liquid_enthalpy(
         app_liquid[1][n, s] * L_liquid[n, s],
         app_liquid[2][n, s] * L_liquid[n, s],
         app_liquid[3][n, s] * L_liquid[n, s],
         T_liquid[n, s],
     )
 
-compute_inlet_vapor_enthalpy(y_amount, T_vapor, s) =
-    vapor_enthalpy_from_amounts(y_amount[s, H2O], y_amount[s, CO2], y_amount[s, N2], y_amount[s, O2], T_vapor[s])
+stage_vap_amount(y, V, s, n, j) =
+    y[n, j, s] * V[n, s]
 
-compute_stage_vapor_enthalpy(y_vapor, T_vapor, V_vapor, s, n) =
-    vapor_enthalpy_from_amounts(
-        y_vapor[n, H2O, s] * V_vapor[n, s],
-        y_vapor[n, CO2, s] * V_vapor[n, s],
-        y_vapor[n, N2, s] * V_vapor[n, s],
-        y_vapor[n, O2, s] * V_vapor[n, s],
+inlet_vap_enthalpy(y_amount, T_vapor, s) =
+    vapor_enthalpy(
+        y_amount[VAPOR_INDEX.H2O, s],
+        y_amount[VAPOR_INDEX.CO2, s],
+        y_amount[VAPOR_INDEX.N2, s],
+        y_amount[VAPOR_INDEX.O2, s],
+        T_vapor[s],
+    )
+
+stage_vap_enthalpy(y_vapor, T_vapor, V_vapor, s, n) =
+    vapor_enthalpy(
+        stage_vap_amount(y_vapor, V_vapor, s, n, VAPOR_INDEX.H2O),
+        stage_vap_amount(y_vapor, V_vapor, s, n, VAPOR_INDEX.CO2),
+        stage_vap_amount(y_vapor, V_vapor, s, n, VAPOR_INDEX.N2),
+        stage_vap_amount(y_vapor, V_vapor, s, n, VAPOR_INDEX.O2),
         T_vapor[n, s],
     )
 
-const LOG_MOLE_FLOOR = exp(-50.0)
+inlet_liq_enthalpy_MW(app_liquid, T_liquid, s) =
+    inlet_liq_enthalpy(app_liquid, T_liquid, s) / W_PER_MW
 
-safe_log_mole_fraction(z) = log(max(Float64(z), LOG_MOLE_FLOOR))
+stage_liq_enthalpy_MW(app_liquid, T_liquid, L_liquid, s, n) =
+    stage_liq_enthalpy(app_liquid, T_liquid, L_liquid, s, n) / W_PER_MW
 
-liquid_log_start(k, z) =
-    k in (N2, O2) ? -100.0 : safe_log_mole_fraction(z)
+inlet_vap_enthalpy_MW(y_amount, T_vapor, s) =
+    inlet_vap_enthalpy(y_amount, T_vapor, s) / W_PER_MW
 
-vapor_log_start(k, z) =
-    k in (MEA, MEA2p, Hp, Carbamate, HCO3m, OHm, CO3_2m) ? -100.0 : safe_log_mole_fraction(z)
-
-liquid_log_lower(k) = k in (N2, O2) ? -100.0 : -50.0
-liquid_log_upper(k) = k in (N2, O2) ? -100.0 : 0.0
-
-vapor_log_lower(k) =
-    k in (MEA, MEA2p, Hp, Carbamate, HCO3m, OHm, CO3_2m) ? -100.0 : -50.0
-
-vapor_log_upper(k) =
-    k in (MEA, MEA2p, Hp, Carbamate, HCO3m, OHm, CO3_2m) ? -100.0 : 0.0
+stage_vap_enthalpy_MW(y_vapor, T_vapor, V_vapor, s, n) =
+    stage_vap_enthalpy(y_vapor, T_vapor, V_vapor, s, n) / W_PER_MW
 
 function helper_self_check()
+    check_phase_indices()
     Ts = (298.15, 313.15, 350.0)
     for T in Ts
-        @assert all(isfinite, get_lnK(T))
+        @assert all(isfinite(lnK(T, r)) for r in 1:NREACTIONS)
         @assert isfinite(lnK(T, 1))
         @assert isfinite(get_Pvap(T))
         @assert isfinite(get_H(0.1, 0.9, T))
@@ -269,8 +300,75 @@ function helper_self_check()
         @assert isfinite(H_N2_vap(T))
         @assert isfinite(H_O2_vap(T))
     end
+
+    x_in = reshape(Float64.(1:length(LIQUID_COMPONENTS)), length(LIQUID_COMPONENTS), 1)
+    @assert inlet_app_MEA(x_in, 1) == x_in[LIQUID_INDEX.MEA, 1] + x_in[LIQUID_INDEX.MEA2p, 1] + x_in[LIQUID_INDEX.Carbamate, 1]
+    @assert inlet_app_H2O(x_in, 1) == x_in[LIQUID_INDEX.H2O, 1] + x_in[LIQUID_INDEX.Hp, 1] + x_in[LIQUID_INDEX.OHm, 1] + x_in[LIQUID_INDEX.HCO3m, 1]
+    @assert inlet_app_CO2(x_in, 1) == x_in[LIQUID_INDEX.CO2, 1] + x_in[LIQUID_INDEX.HCO3m, 1] + x_in[LIQUID_INDEX.CO3_2m, 1] + x_in[LIQUID_INDEX.Carbamate, 1]
+
+    x_stage = reshape(Float64.(1:length(LIQUID_COMPONENTS)), 1, length(LIQUID_COMPONENTS), 1)
+    @assert stage_app_MEA(x_stage, 1, 1) == x_stage[1, LIQUID_INDEX.MEA, 1] + x_stage[1, LIQUID_INDEX.MEA2p, 1] + x_stage[1, LIQUID_INDEX.Carbamate, 1]
+    @assert stage_app_H2O(x_stage, 1, 1) == x_stage[1, LIQUID_INDEX.H2O, 1] + x_stage[1, LIQUID_INDEX.Hp, 1] + x_stage[1, LIQUID_INDEX.OHm, 1] + x_stage[1, LIQUID_INDEX.HCO3m, 1]
+    @assert stage_app_CO2(x_stage, 1, 1) == x_stage[1, LIQUID_INDEX.CO2, 1] + x_stage[1, LIQUID_INDEX.HCO3m, 1] + x_stage[1, LIQUID_INDEX.CO3_2m, 1] + x_stage[1, LIQUID_INDEX.Carbamate, 1]
+
+    y_in = reshape(Float64.(10 .+ (1:length(VAPOR_COMPONENTS))), length(VAPOR_COMPONENTS), 1)
+    T_in = [313.15]
+    @assert inlet_vap_enthalpy(y_in, T_in, 1) == vapor_enthalpy(y_in[VAPOR_INDEX.H2O, 1], y_in[VAPOR_INDEX.CO2, 1], y_in[VAPOR_INDEX.N2, 1], y_in[VAPOR_INDEX.O2, 1], T_in[1])
+
+    y_stage = reshape(Float64.(20 .+ (1:length(VAPOR_COMPONENTS))), 1, length(VAPOR_COMPONENTS), 1)
+    V_stage = reshape([2.0], 1, 1)
+    T_stage = reshape([323.15], 1, 1)
+    @assert stage_vap_enthalpy(y_stage, T_stage, V_stage, 1, 1) == vapor_enthalpy(
+        y_stage[1, VAPOR_INDEX.H2O, 1] * V_stage[1, 1],
+        y_stage[1, VAPOR_INDEX.CO2, 1] * V_stage[1, 1],
+        y_stage[1, VAPOR_INDEX.N2, 1] * V_stage[1, 1],
+        y_stage[1, VAPOR_INDEX.O2, 1] * V_stage[1, 1],
+        T_stage[1, 1],
+    )
     return true
 end
+
+full_inlet_vap_enthalpy(y_amount, T_vapor, s) =
+    vapor_enthalpy(
+        y_amount[GLOBAL_INDEX.H2O, s],
+        y_amount[GLOBAL_INDEX.CO2, s],
+        y_amount[GLOBAL_INDEX.N2, s],
+        y_amount[GLOBAL_INDEX.O2, s],
+        T_vapor[s],
+    )
+
+full_stage_vap_enthalpy(y_vapor, T_vapor, V_vapor, s, n) =
+    vapor_enthalpy(
+        y_vapor[n, GLOBAL_INDEX.H2O, s] * V_vapor[n, s],
+        y_vapor[n, GLOBAL_INDEX.CO2, s] * V_vapor[n, s],
+        y_vapor[n, GLOBAL_INDEX.N2, s] * V_vapor[n, s],
+        y_vapor[n, GLOBAL_INDEX.O2, s] * V_vapor[n, s],
+        T_vapor[n, s],
+    )
+
+full_inlet_vap_enthalpy_MW(y_amount, T_vapor, s) =
+    full_inlet_vap_enthalpy(y_amount, T_vapor, s) / W_PER_MW
+
+full_stage_vap_enthalpy_MW(y_vapor, T_vapor, V_vapor, s, n) =
+    full_stage_vap_enthalpy(y_vapor, T_vapor, V_vapor, s, n) / W_PER_MW
+
+
+#TODO check if these are used at all
+const LOG_MOLE_FLOOR = exp(-50.0)
+
+safe_log_mole_fraction(z) = log(max(Float64(z), LOG_MOLE_FLOOR))
+
+liquid_log_start(k, z) = safe_log_mole_fraction(z)
+
+vapor_log_start(k, z) = safe_log_mole_fraction(z)
+
+liquid_log_lower(k) = -50.0
+
+liquid_log_upper(k) = 0.0
+
+vapor_log_lower(k) = -50.0
+
+vapor_log_upper(k) = 0.0
 
 # ========== JuMP-specific initialization helpers ==========
 check_val(v) = JuMP.is_fixed(v) ? JuMP.fix_value(v) : JuMP.start_value(v)

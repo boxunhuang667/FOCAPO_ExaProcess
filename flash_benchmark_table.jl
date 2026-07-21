@@ -99,7 +99,7 @@ function run_benchmark_row(omega)
     exa_gpu = run_exa_case(inlet_data, CUDABackend())
     print_case_finished(omega, "ExaModels/MadNLP GPU", exa_gpu)
 
-    exa_gpu_schur = run_exa_case(inlet_data, CUDABackend(); use_schur=true)
+    exa_gpu_schur = run_exa_case(inlet_data, CUDABackend(); use_schur=false)
     print_case_finished(omega, "ExaModels/MadNLP GPU (two-stage Schur)", exa_gpu_schur)
 
     return (;

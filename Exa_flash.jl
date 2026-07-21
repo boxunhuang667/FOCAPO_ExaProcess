@@ -14,6 +14,7 @@ using Plots
 include("helper.jl")
 include("constraint.jl")
 include("Exa_unit_model.jl")
+include("numerical_check.jl")
 include("visualization.jl")
 
 
@@ -37,4 +38,5 @@ println("Number of scenarios: ", length(inlet_data.yV))
 print_timing_summary("Build", built.build_timing)
 print_timing_summary("Solve", result.solve_timing)
 
-visualize_and_export_jacobian(built)
+# visualize_and_export_jacobian(built)
+# numerical_report = Base.invokelatest(check_numerical_robustness, built, result; verbose=true)
