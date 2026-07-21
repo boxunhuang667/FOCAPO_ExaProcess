@@ -68,6 +68,7 @@ configuration.
    - JuMP/Ipopt
    - ExaModels/MadNLP CPU
    - ExaModels/MadNLP GPU
+   - ExaModels/MadNLP GPU with the two-stage Schur-complement KKT system
 
 6. Confirm the output.
 
@@ -80,7 +81,7 @@ configuration.
    The CSV contains one row per scenario count and these columns:
 
    ```text
-   omega,jump_build_s,jump_solve_s,jump_iter,jump_status,exa_cpu_build_s,exa_cpu_solve_s,exa_cpu_iter,exa_cpu_status,exa_gpu_build_s,exa_gpu_solve_s,exa_gpu_iter,exa_gpu_status
+   omega,jump_build_s,jump_solve_s,jump_iter,jump_status,exa_cpu_build_s,exa_cpu_solve_s,exa_cpu_iter,exa_cpu_status,exa_gpu_build_s,exa_gpu_solve_s,exa_gpu_iter,exa_gpu_status,exa_gpu_schur_build_s,exa_gpu_schur_solve_s,exa_gpu_schur_iter,exa_gpu_schur_status
    ```
 
    Successful ExaModels/MadNLP runs should report `SOLVE_SUCCEEDED`. JuMP/Ipopt
